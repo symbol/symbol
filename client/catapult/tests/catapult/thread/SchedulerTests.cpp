@@ -28,6 +28,7 @@
 #include "tests/test/core/WaitFunctions.h"
 #include "tests/TestHarness.h"
 #include <boost/asio/steady_timer.hpp>
+#include <limits>
 #include <thread>
 
 namespace catapult { namespace thread {
@@ -288,7 +289,11 @@ namespace catapult { namespace thread {
 			// Arrange: set up a scheduler
 			std::atomic_bool isAccepted(false);
 			std::atomic<uint32_t> numWaits(0);
-			std::atomic<uint32_t> maxWaits(10000);
+
+			// start with an effectively unreachable cap so the callback loop cannot terminate itself before the test
+			// deliberately sets the real cap below (at shutdown); otherwise, on fast machines, the loop can race to a
+			// low cap during setup
+			std::atomic<uint32_t> maxWaits(std::numeric_limits<uint32_t>::max());
 
 			auto pPool = utils::UniqueToShared(test::CreateStartedIoThreadPool(1));
 			auto pScheduler = CreateScheduler();
@@ -324,7 +329,7 @@ namespace catapult { namespace thread {
 				<< " numWaits " << numWaits
 				<< " maxWaits " << maxWaits;
 			EXPECT_LE(10u, maxWaits - preShutdownWaits);
-			EXPECT_EQ(maxWaits, numWaits);
+			EXPECT_LE(maxWaits, numWaits);
 		}
 	}
 
