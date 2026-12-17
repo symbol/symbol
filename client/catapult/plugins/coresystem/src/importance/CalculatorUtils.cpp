@@ -94,6 +94,18 @@ namespace catapult { namespace importance {
 
 	// region CalculateImportances
 
+	namespace {
+		// each importance term below performs all of its multiplications before any of its divisions, so the intermediate
+		// product is many orders of magnitude larger than the result it produces
+		//
+		// boost::multiprecision::uint128_t is a fixed width unchecked type, so an intermediate that does not fit in it is
+		// silently reduced modulo 2^128 instead of being widened or rejected; the fee term reaches that bound because its
+		// second factor is an account's windowed fee total, which is only bounded by the mosaic supply
+		//
+		// 256 bits keeps every intermediate in range for all uint64 inputs
+		using ImportanceIntermediate = boost::multiprecision::uint256_t;
+	}
+
 	void CalculateImportances(
 			AccountSummary& accountSummary,
 			const ImportanceCalculationContext& context,
@@ -105,14 +117,14 @@ namespace catapult { namespace importance {
 		auto minHarvesterBalance = config.MinHarvesterBalance;
 
 		// 1. stake
-		boost::multiprecision::uint128_t stakeImportance = totalChainImportance.unwrap();
+		ImportanceIntermediate stakeImportance = totalChainImportance.unwrap();
 		stakeImportance *= accountSummary.pAccountState->Balances.get(mosaicId).unwrap();
 		stakeImportance *= (100 - importanceActivityPercentage);
 		stakeImportance /= context.ActiveHarvestingMosaics.unwrap() * 100;
 		accountSummary.StakeImportance = Importance(static_cast<Importance::ValueType>(stakeImportance));
 
 		// 2. fees paid: importanceActivityPercentage * (minHarvesterBalance / stake) * 0.8 * feePercentage
-		boost::multiprecision::uint128_t feeImportance(0);
+		ImportanceIntermediate feeImportance(0);
 		if (0 < importanceActivityPercentage && 0u < context.TotalFeesPaid.unwrap()) {
 			feeImportance = totalChainImportance.unwrap();
 			feeImportance *= accountSummary.ActivitySummary.TotalFeesPaid.unwrap();
@@ -122,7 +134,7 @@ namespace catapult { namespace importance {
 		}
 
 		// 3. beneficiary count: importanceActivityPercentage * (minHarvesterBalance / stake) * 0.2 * beneficiaryCountPercentage
-		boost::multiprecision::uint128_t beneficiaryCountImportance(0);
+		ImportanceIntermediate beneficiaryCountImportance(0);
 		if (0 < importanceActivityPercentage && 0u < context.TotalBeneficiaryCount) {
 			beneficiaryCountImportance = totalChainImportance.unwrap();
 			beneficiaryCountImportance *= accountSummary.ActivitySummary.BeneficiaryCount;
