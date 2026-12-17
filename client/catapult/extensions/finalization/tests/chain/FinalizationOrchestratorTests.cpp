@@ -786,6 +786,27 @@ namespace catapult { namespace chain {
 		AssertNotFinalized(context);
 	}
 
+	TEST(TEST_CLASS, CreateFinalizer_HasNoEffectWhenBestPrecommitHeightIsBelowProofStorageHeight) {
+		// Arrange: proof storage is ahead of the best precommit the aggregator can compute
+		CreateFinalizerTestContext context(std::make_unique<mocks::MockProofStorage>(FinalizationPoint(12), Height(247)));
+		context.setRoundMessageAggregatorInitializer([](auto& roundMessageAggregator) {
+			auto hash = test::GenerateRandomByteArray<Hash256>();
+			roundMessageAggregator.roundContext().acceptPrevote(Height(246), &hash, 1, 750);
+			roundMessageAggregator.roundContext().acceptPrecommit(Height(246), hash, 750);
+		});
+
+		context.addDefaultMessages();
+
+		// Sanity:
+		context.checkAggregator(8, test::CreateFinalizationRound(8, 1), test::CreateFinalizationRound(11, 10));
+
+		// Act:
+		context.finalize();
+
+		// Assert:
+		AssertNotFinalized(context);
+	}
+
 	TEST(TEST_CLASS, CreateFinalizer_FinalizesBlockWhenCurrentRoundHasBestPrecommit) {
 		// Arrange:
 		auto hashes = test::GenerateRandomDataVector<Hash256>(4);
