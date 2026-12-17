@@ -23,6 +23,7 @@
 #include "catapult/io/BufferInputStreamAdapter.h"
 #include "catapult/io/FileQueue.h"
 #include "catapult/utils/traits/Traits.h"
+#include <limits>
 
 namespace catapult { namespace subscribers {
 
@@ -54,16 +55,24 @@ namespace catapult { namespace subscribers {
 		detail::Flusher<TSubscriber>::Flush(subscriber);
 	}
 
-	/// Reads all messages from \a reader into \a subscriber using \a readNextMessage.
+	/// Reads at most \a maxMessages messages from \a reader into \a subscriber using \a readNextMessage.
 	template<typename TSubscriber, typename TMessageReader>
-	void ReadAll(io::FileQueueReader& reader, TSubscriber& subscriber, TMessageReader readNextMessage) {
-		bool shouldContinue = true;
-		while (shouldContinue) {
-			shouldContinue = reader.tryReadNextMessage([&subscriber, readNextMessage](const auto& buffer) {
+	void ReadAll(io::FileQueueReader& reader, TSubscriber& subscriber, TMessageReader readNextMessage, size_t maxMessages) {
+		for (size_t i = 0; i < maxMessages; ++i) {
+			auto didReadMessage = reader.tryReadNextMessage([&subscriber, readNextMessage](const auto& buffer) {
 				io::BufferInputStreamAdapter<std::vector<uint8_t>> inputStream(buffer);
 				ReadAll(inputStream, subscriber, readNextMessage);
 			});
+
+			if (!didReadMessage)
+				break;
 		}
+	}
+
+	/// Reads all messages from \a reader into \a subscriber using \a readNextMessage.
+	template<typename TSubscriber, typename TMessageReader>
+	void ReadAll(io::FileQueueReader& reader, TSubscriber& subscriber, TMessageReader readNextMessage) {
+		ReadAll(reader, subscriber, readNextMessage, std::numeric_limits<size_t>::max());
 	}
 
 	/// Describes a message queue.
@@ -88,6 +97,13 @@ namespace catapult { namespace subscribers {
 			return;
 
 		CATAPULT_LOG(debug) << "preparing to process " << numPendingMessages << " messages from " << descriptor.QueuePath;
-		subscribers::ReadAll(reader, subscriber, readNextMessage);
+
+		// only process the messages that were pending when this pass started; messages produced while this pass is
+		// running belong to the next one
+		//
+		// without this bound, a subscriber that writes into the queue it is being fed from (which is a supported
+		// configuration - the filespooling extension registers such a subscriber) makes this loop non-terminating,
+		// since every message consumed produces another one
+		subscribers::ReadAll(reader, subscriber, readNextMessage, numPendingMessages);
 	}
 }}
