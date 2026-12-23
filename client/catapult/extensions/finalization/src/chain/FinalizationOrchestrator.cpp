@@ -123,7 +123,7 @@ namespace catapult { namespace chain {
 			if (model::FinalizationRound() == bestPrecommitRound)
 				return;
 
-			if (proofStorage.view().statistics().Height == bestPrecommitDescriptor.Target.Height)
+			if (proofStorage.view().statistics().Height >= bestPrecommitDescriptor.Target.Height)
 				return;
 
 			auto statistics = ToFinalizationStatistics(bestPrecommitDescriptor);
