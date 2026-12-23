@@ -393,5 +393,45 @@ namespace catapult { namespace importance {
 		AssertActivityImportance(0, Importance(4'500), Importance());
 	}
 
+	namespace {
+		// mainnet settings; with them the fee term's intermediate product reaches 2^128 when a single account's windowed
+		// fee total reaches 108'467'889'736, because 7'842'928'625'000'000 * (5 * 10'000'000'000 * 8) = 3'137'171'450 * 10^18
+		constexpr uint64_t Fee_Intermediate_Overflow_Threshold = 108'467'889'736;
+
+		Importance CalculateActivityImportanceWhenAccountPaidAllFees(Amount totalFeesPaid) {
+			// Arrange: the account's balance is minHarvesterBalance and it paid all of the fees, so the fee term reduces to
+			//          totalChainImportance * (importanceActivityPercentage / 100) * (8 / 10) for every fee total
+			auto config = model::BlockchainConfiguration::Uninitialized();
+			config.HarvestingMosaicId = Harvesting_Mosaic_Id;
+			config.TotalChainImportance = Importance(7'842'928'625'000'000);
+			config.ImportanceActivityPercentage = 5;
+			config.MinHarvesterBalance = Amount(10'000'000'000);
+
+			state::AccountState accountState(test::GenerateRandomByteArray<Address>(), Height());
+			accountState.Balances.credit(Harvesting_Mosaic_Id, Amount(10'000'000'000));
+			AccountSummary accountSummary(AccountActivitySummary(), accountState);
+			accountSummary.ActivitySummary.TotalFeesPaid = totalFeesPaid;
+			ImportanceCalculationContext importanceContext;
+			importanceContext.ActiveHarvestingMosaics = Amount(8'999'999'998'000'000);
+			importanceContext.TotalFeesPaid = totalFeesPaid;
+
+			// Act:
+			CalculateImportances(accountSummary, importanceContext, config);
+			return accountSummary.ActivityImportance;
+		}
+	}
+
+	TEST(TEST_CLASS, ActivityImportanceIsAsExpectedWhenFeeIntermediateProductExceeds128Bits) {
+		// Act:
+		auto belowImportance = CalculateActivityImportanceWhenAccountPaidAllFees(Amount(Fee_Intermediate_Overflow_Threshold - 1));
+		auto atImportance = CalculateActivityImportanceWhenAccountPaidAllFees(Amount(Fee_Intermediate_Overflow_Threshold));
+		auto aboveImportance = CalculateActivityImportanceWhenAccountPaidAllFees(Amount(Fee_Intermediate_Overflow_Threshold + 1));
+
+		// Assert: 7'842'928'625'000'000 * (5 / 100) * (8 / 10) = 313'717'145'000'000, independent of the fee total
+		EXPECT_EQ(Importance(313'717'145'000'000), belowImportance);
+		EXPECT_EQ(Importance(313'717'145'000'000), atImportance);
+		EXPECT_EQ(Importance(313'717'145'000'000), aboveImportance);
+	}
+
 	// endregion
 }}
