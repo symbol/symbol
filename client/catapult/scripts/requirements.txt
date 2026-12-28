@@ -1,2 +1,2 @@
-PyYAML==6.0.4
-conan==2.35.0
+PyYAML==6.0.5
+conan==2.36.0
