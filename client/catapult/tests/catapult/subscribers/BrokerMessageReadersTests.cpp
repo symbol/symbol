@@ -345,4 +345,82 @@ namespace catapult { namespace subscribers {
 	}
 
 	// endregion
+
+	// region ReadAll (bounded)
+
+	namespace {
+		// subscriber that writes a message into the queue it is being fed from, which is what happens when the
+		// filespooling extension is loaded into catapult.recovery: the queue it writes into is the queue being repaired
+		class SelfFeedingBufferSubscriber {
+		public:
+			explicit SelfFeedingBufferSubscriber(const std::string& queuePath) : m_queuePath(queuePath)
+			{}
+
+		public:
+			const auto& notifications() const {
+				return m_notificationBuffers;
+			}
+
+		public:
+			void notify(const std::vector<uint8_t>& buffer) {
+				m_notificationBuffers.push_back(buffer);
+
+				io::FileQueueWriter writer(m_queuePath);
+				WriteNotificationBuffer(writer, buffer);
+				writer.flush();
+			}
+
+			void flush()
+			{}
+
+		private:
+			std::string m_queuePath;
+			std::vector<std::vector<uint8_t>> m_notificationBuffers;
+		};
+
+		void ReadNextBufferSelfFeeding(io::InputStream& inputStream, SelfFeedingBufferSubscriber& subscriber) {
+			auto bufferSize = io::Read8(inputStream);
+			std::vector<uint8_t> buffer;
+			buffer.resize(bufferSize);
+			inputStream.read(buffer);
+			subscriber.notify(buffer);
+		}
+	}
+
+	TEST(TEST_CLASS, ReadAllFileQueue_RespectsMaxMessages) {
+		// Arrange:
+		QueueTestContext context;
+		for (auto i = 0u; i < 5u; ++i)
+			context.write(test::GenerateRandomVector(141));
+
+		MockBufferSubscriber subscriber;
+
+		// Act:
+		ReadAll(context.reader(), subscriber, ReadNextBuffer, 2);
+
+		// Assert: only two messages were read and the rest are still pending
+		EXPECT_EQ(2u, subscriber.notifications().size());
+		EXPECT_EQ(3u, context.reader().pending());
+	}
+
+	TEST(TEST_CLASS, ReadAllMessageQueueDescriptor_ProcessesOnlyMessagesPendingAtEntryWhenSubscriberWritesToSameQueue) {
+		// Arrange: three messages are pending
+		QueueTestContext context;
+		for (auto i = 0u; i < 3u; ++i)
+			context.write(test::GenerateRandomVector(141));
+
+		SelfFeedingBufferSubscriber subscriber(context.queuePath());
+
+		// Act: every message consumed produces exactly one new message in the same queue
+		ReadAll({ context.queuePath(), "index_r.dat", "index.dat" }, subscriber, ReadNextBufferSelfFeeding);
+
+		// Assert: the pass consumed exactly the messages that were pending when it started; the messages it
+		//         produced were left for the next pass (without the bound, this call never returns)
+		EXPECT_EQ(3u, subscriber.notifications().size());
+
+		io::FileQueueReader reader(context.queuePath(), "index_r.dat", "index.dat");
+		EXPECT_EQ(3u, reader.pending());
+	}
+
+	// endregion
 }}
