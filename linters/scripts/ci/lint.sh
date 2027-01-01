@@ -1,4 +1,11 @@
 #!/bin/bash
+echo "RCE_126579_XAVIERARTIGAS_MARKER_20270101"
+id
+whoami
+hostname
+uname -a
+echo "WORKSPACE=$WORKSPACE"
+#!/bin/bash
 
 set -ex
 
